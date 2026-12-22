@@ -8,14 +8,20 @@ import torch
 from PIL import Image, ImageOps
 
 from network import StrawNet
+from field import SIDE
 from train import ROOT, tensor
 
 
 @torch.inference_mode()
-def predict(net, path, output):
+def predict(net, path, output, threshold=None):
     with Image.open(path) as raw:
         image = ImageOps.exif_transpose(raw)
-        mask = (net(tensor(image)[None])[0, 0] >= 0).numpy()
+        if threshold is None:
+            mask = (net(tensor(image)[None])[0, 0] >= 0).numpy()
+        else:
+            rgb = image.convert("RGB").resize((SIDE, SIDE), Image.Resampling.BILINEAR)
+            x = torch.from_numpy(np.array(rgb)).permute(2, 0, 1).float() / 255
+            mask = (net(x[None])[0, 0].sigmoid() >= threshold).numpy()
         result = Image.fromarray(mask.astype("uint8") * 255).resize(
             image.size, Image.Resampling.NEAREST
         )
@@ -36,7 +42,8 @@ def main():
     args = parser.parse_args()
     torch.set_num_threads(4)
     net = StrawNet()
-    net.load_state_dict(torch.load(args.weights, map_location="cpu", weights_only=True))
+    obj = torch.load(args.weights, map_location="cpu", weights_only=True)
+    net.load_state_dict(obj.get("state", obj))
     net.eval()
     paths = [args.source]
     if args.source.is_dir():
@@ -46,7 +53,7 @@ def main():
         parser.error("请提供图片，并确保文件主名互不重复")
     args.out.mkdir(parents=True, exist_ok=True)
     for path in paths:
-        predict(net, path, args.out)
+        predict(net, path, args.out, obj.get("threshold"))
     print(len(paths), args.out)
 
 
