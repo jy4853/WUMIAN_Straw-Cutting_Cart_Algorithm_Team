@@ -1,10 +1,56 @@
 # 秸秆切割小车算法组
 
+## wusitong 分支 · 秸秆分割与三区统计
+
+保留原有颜色阈值脚本和数据划分，增加轻量 U-Net。网络结合局部边缘与周围纹理，输出每个像素属于秸秆的概率。阈值固定为 0.5。输出是前景掩码，无法区分相互重叠的单根秸秆。
+
+### 直接试跑
+
+在仓库根目录执行以下命令。已用 Python 3.12 和 PyTorch 2.16 CPU 验证。
+
+```bash
+cd model
+python -m pip install -r requirements.txt
+python predict.py data/test/images/101.png --weights synthetic.pt
+python train.py --test --weights synthetic.pt
+```
+
+把图片路径换成目录即可批量处理同级 JPG、JPEG、PNG，文件主名需唯一。输出在 `results/cnn/`，同名结果会覆盖。输入缩放至 320×192，二值掩码按最近邻还原到原图尺寸。以 101.png 为例：
+
+- `101_mask.png` 中白色为预测秸秆，黑色为背景。
+- `101_zones.csv` 按宽度切成左、中、右三块。每行的 fraction 是该区域内白色像素占比，范围为 0 到 1。
+
+### 复现实验
+
+```bash
+python train.py --epochs 15
+python train.py --test
+python predict.py data/val/images
+```
+
+`network.py` 定义两次下采样和跳跃连接。`train.py` 使用 AdamW、二元交叉熵与 Dice 损失训练，随机种子 42，批量大小 8。按验证集 IoU 保存最佳参数到 `results/best.pt`。`predict.py` 默认加载该文件。仓库附带的 `synthetic.pt` 来自第 14 轮，便于直接复核。
+
+| 方法 | 合成数据 | 精确率 | 召回率 | IoU |
+| --- | --- | ---: | ---: | ---: |
+| 颜色阈值 135 | 验证集 | 88.62% | 68.13% | 62.64% |
+| 轻量 U-Net | 验证集 | 99.20% | 98.29% | 97.52% |
+| 颜色阈值 135 | 测试集 | 88.92% | 74.28% | 67.99% |
+| 轻量 U-Net | 测试集 | 99.91% | 97.70% | 97.62% |
+
+指标按整套数据累计像素计算。另用 50 张无标注秸秆照片检查了输出尺寸、二值格式及三区占比。没有真实掩码，无法据此判断现场精度，当前权重仅供算法联调。
+
+真实数据请按采集场景分组，避免相邻帧跨集合。每组使用 `train/val/test` 三个子目录，各含 `images` 与 `masks`，同名同尺寸 PNG 配对，灰度掩码中非零表示秸秆。用 `python train.py --data 路径` 重新训练，选定权重后用 `python train.py --data 路径 --test` 独立评估。
+
 ## 目录结构
 
 ```
 model/
-├── detect.py          # 颜色阈值基线（当前）
+├── detect.py          # 颜色阈值基线
+├── network.py         # 轻量 U-Net
+├── train.py           # 数据读取、训练与评估
+├── predict.py         # 单图和目录推理
+├── synthetic.pt       # 合成数据训练权重
+├── requirements.txt   # Python 依赖
 ├── data/
 │   ├── train/         # 80 张图 + mask
 │   ├── val/           # 20 张图 + mask
@@ -26,7 +72,7 @@ model/
 2. 合成图和实拍的光照、遮挡、复杂背景差距大，泛化不了
 3. 没有任何可学习的特征，上限有限
 
-## 下一步（重要）
+## 后续真实场景验证（保留组内要求）
 
 **用 YOLO 或其他深度学习模型，并且要识别真正的秸秆。**
 
